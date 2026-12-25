@@ -1,0 +1,20 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+*.jks
+*.keystore
+*.apk
+*.aab
+.kotlin/
+*.hprof
+
+# libstockfish.so is ~139 MB (exceeds GitHub's 100 MB limit).
+# Build it reproducibly with ./scripts/build_stockfish.sh
+app/src/main/jniLibs/**/*.so

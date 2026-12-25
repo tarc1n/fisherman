@@ -1,0 +1,103 @@
+name: Android CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Stockfish arm64 binaries
+        id: cache-stockfish
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/jniLibs/arm64-v8a
+          key: stockfish-arm64-${{ hashFiles('scripts/build_stockfish.sh', 'scripts/patch_sf_lite.py') }}
+
+      - name: Build Stockfish (NNUE) for arm64-v8a
+        if: steps.cache-stockfish.outputs.cache-hit != 'true'
+        env:
+          NDK_VERSION: "28.2.13676358"
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}"
+          ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}" ./scripts/build_stockfish.sh
+
+      - name: Run unit tests, lint, and debug build
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: fisherman-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
+      - name: Configure release signing (optional secrets)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [[ -n "${RELEASE_KEYSTORE_BASE64}" && -n "${RELEASE_KEYSTORE_PASSWORD}" && -n "${RELEASE_KEY_ALIAS}" && -n "${RELEASE_KEY_PASSWORD}" ]]; then
+            KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
+            printf '%s' "${RELEASE_KEYSTORE_BASE64}" | tr -d '\n' | base64 -d > "${KEYSTORE_PATH}"
+            echo "RELEASE_KEYSTORE_PATH=${KEYSTORE_PATH}" >> "${GITHUB_ENV}"
+            echo "RELEASE_KEYSTORE_PASSWORD=${RELEASE_KEYSTORE_PASSWORD}" >> "${GITHUB_ENV}"
+            echo "RELEASE_KEY_ALIAS=${RELEASE_KEY_ALIAS}" >> "${GITHUB_ENV}"
+            echo "RELEASE_KEY_PASSWORD=${RELEASE_KEY_PASSWORD}" >> "${GITHUB_ENV}"
+            echo "Configured release signing from repository secrets."
+          else
+            echo "::notice::Release signing secrets not set — falling back to debug keystore."
+          fi
+
+      - name: Build release APK
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        run: |
+          ./gradlew assembleRelease
+          mkdir -p dist
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="dev"
+          fi
+          cp app/build/outputs/apk/release/app-release.apk "dist/fisherman-${VERSION}-arm64-v8a.apk"
+          ls -lh dist/
+
+      - name: Upload release APK
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fisherman-release-apk
+          path: dist/fisherman-*.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: false
+          files: dist/fisherman-*.apk
