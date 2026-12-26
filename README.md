@@ -1,7 +1,7 @@
 <img src="fisherman.svg" width="96" alt="fisherman logo" />
 
 # fisherman
-a chess game analyzer for Android
+understand chess moves with natural language
 > [!NOTE]
 > **AI disclosure**: this project was made with Google Antigravity. the code is AI-generated and not thoroughly human-reviewed. things may or may not break in unpredictable ways.
 ## download
